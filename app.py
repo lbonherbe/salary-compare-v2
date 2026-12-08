@@ -1,6 +1,6 @@
 """
 Salary Tax Comparator v2: AT, HU, PL, FR + Geneva resident + Frontalier.
-2025 tax rules, simplified for comparison. Live FX from yfinance.
+2026 tax rules, simplified for comparison. Live FX from yfinance.
 """
 
 from datetime import datetime
@@ -73,96 +73,74 @@ def lpp_rate_total(age: int) -> float:
 
 
 def lpp_coordinated(gross_chf: float) -> float:
-    """LPP salaire coordonné 2025: max(min(gross, 90720) - 26460, 0), floor 3675."""
-    coord = max(min(gross_chf, 90_720) - 26_460, 0)
-    if 0 < coord < 3_675:
-        coord = 3_675
-    return coord
+    """LPP coordinated salary 2026 (OFAS): none below the 22,680 entry threshold,
+    otherwise min(gross, 90,720) - 26,460, at least 3,780."""
+    if gross_chf < 22_680:
+        return 0.0
+    return max(min(gross_chf, 90_720) - 26_460, 3_780)
 
 
 def swiss_social_employee(gross_chf: float, age: int) -> tuple[float, dict]:
-    """Returns (total_chf, parts_dict) for the employee side."""
+    """Returns (total_chf, parts_dict) for the employee side, 2026."""
     avs = gross_chf * 0.0530  # AVS/AI/APG, no cap
-    ac = min(gross_chf, 148_200) * 0.011
-    if gross_chf > 148_200:
-        ac += (gross_chf - 148_200) * 0.005  # solidarity
-    aanp = min(gross_chf, 148_200) * 0.0120
-    amat = gross_chf * 0.00043
+    ac = min(gross_chf, 148_200) * 0.011   # the 0.5% solidarity rate above 148,200 ended in 2023
+    aanp = min(gross_chf, 148_200) * 0.0120   # varies by insurer
+    amat = gross_chf * 0.00029   # Geneva maternity insurance 2026, employee half of 0.058%
     coord = lpp_coordinated(gross_chf)
     lpp = coord * (lpp_rate_total(age) / 2)  # 50/50 split
     total = avs + ac + aanp + amat + lpp
     return total, {
         "AVS/AI/APG (5.30%)": avs,
-        "AC (1.1% + 0.5% solidarity)": ac,
+        "AC (1.1% to 148,200)": ac,
         "AANP non-occupational accident (1.20%)": aanp,
-        "AMat Geneva (0.043%)": amat,
+        "AMat Geneva (0.029%)": amat,
         f"LPP 2nd pillar ({lpp_rate_total(age)*100:.0f}% age {age}, half employee)": lpp,
     }
 
 
 def swiss_social_employer(gross_chf: float, age: int) -> tuple[float, dict]:
-    """Returns (total_chf, parts_dict) for the employer side. Geneva."""
+    """Returns (total_chf, parts_dict) for the employer side, Geneva 2026."""
     avs = gross_chf * 0.0530
     ac = min(gross_chf, 148_200) * 0.011
-    if gross_chf > 148_200:
-        ac += (gross_chf - 148_200) * 0.005
-    aap = min(gross_chf, 148_200) * 0.005  # occupational accident, employer pays
-    amat = gross_chf * 0.00043
-    af = gross_chf * 0.0245  # allocations familiales Geneva
+    aap = min(gross_chf, 148_200) * 0.005  # occupational accident, employer pays (varies)
+    amat = gross_chf * 0.00029
+    af = gross_chf * 0.0235  # family allowances 2.22% (cantonal fund) + childcare 0.07% + training ~0.06%
     coord = lpp_coordinated(gross_chf)
     lpp = coord * (lpp_rate_total(age) / 2)
     admin = gross_chf * 0.003  # caisse de pension admin
     total = avs + ac + aap + amat + af + lpp + admin
     return total, {
         "AVS/AI/APG (5.30%)": avs,
-        "AC (1.1% + 0.5%)": ac,
+        "AC (1.1% to 148,200)": ac,
         "AAP occupational accident (~0.5%)": aap,
-        "AMat (0.043%)": amat,
-        "AF Allocations familiales Genève (2.45%)": af,
+        "AMat (0.029%)": amat,
+        "Family allowances, childcare and training funds (~2.35%)": af,
         "LPP employer half": lpp,
         "Frais admin caisse (~0.3%)": admin,
     }
 
 
 def ifd_federal(taxable_chf: float, married: bool, num_children: int) -> float:
-    """Impôt fédéral direct 2025."""
+    """Federal direct tax 2026 (AFC/ESTV tariff 2026), minus 263 CHF per child."""
     if taxable_chf <= 0:
         return 0.0
 
     if married:
-        brackets = [
-            (30_800, 0.00),
-            (50_900, 0.01),
-            (58_400, 0.02),
-            (75_300, 0.03),
-            (90_300, 0.04),
-            (103_400, 0.05),
-            (114_700, 0.06),
-            (124_200, 0.07),
-            (131_700, 0.08),
-            (137_300, 0.09),
-            (141_200, 0.10),
-            (143_100, 0.11),
-            (145_000, 0.12),
-            (895_900, 0.13),
-        ]
-        if taxable_chf > 895_900:
+        if taxable_chf >= 941_400:
             return max(taxable_chf * 0.115 - num_children * 263, 0)
+        brackets = [
+            (29_700, 0.00), (53_400, 0.01), (61_300, 0.02), (79_100, 0.03), (94_900, 0.04),
+            (108_700, 0.05), (120_600, 0.06), (130_500, 0.07), (138_400, 0.08), (144_300, 0.09),
+            (148_300, 0.10), (150_400, 0.11), (152_400, 0.12), (941_400, 0.13),
+        ]
     else:
-        brackets = [
-            (17_800, 0.00),
-            (31_600, 0.0077),
-            (41_400, 0.0088),
-            (55_200, 0.0264),
-            (72_500, 0.0297),
-            (78_100, 0.0594),
-            (103_600, 0.066),
-            (134_600, 0.088),
-            (176_000, 0.11),
-            (755_200, 0.132),
-        ]
-        if taxable_chf > 755_200:
+        if taxable_chf >= 794_000:
             return max(taxable_chf * 0.115 - num_children * 263, 0)
+        brackets = [
+            (15_200, 0.00), (33_200, 0.0077), (43_500, 0.0088), (58_000, 0.0264),
+            (76_200, 0.0297), (82_100, 0.0594), (108_900, 0.066), (141_500, 0.088),
+            (185_100, 0.11), (794_000, 0.132),
+        ]
 
     tax = 0.0
     prev = 0
@@ -172,50 +150,38 @@ def ifd_federal(taxable_chf: float, married: bool, num_children: int) -> float:
         chunk = min(taxable_chf, upper) - prev
         tax += chunk * rate
         prev = upper
-    tax = max(tax - num_children * 263, 0)
-    return tax
+    return max(tax - num_children * 263, 0)
 
 
-def icc_geneva(taxable_chf: float, married: bool, centimes_pct: float = 45.5) -> float:
-    """ICC Geneva: cantonal × (1 + centimes/100). Married uses splitting 1.9."""
+# Geneva base tariff 2026 (LIPP art. 41, indexed): upper edge of each band, marginal rate
+ICC_BRACKETS_2026 = [
+    (18_700, 0.0), (22_530, 0.073), (24_784, 0.082), (27_036, 0.091), (29_290, 0.10),
+    (34_922, 0.109), (39_428, 0.113), (43_935, 0.123), (48_441, 0.128), (77_730, 0.132),
+    (127_297, 0.142), (171_231, 0.15), (193_762, 0.156), (277_125, 0.158), (295_150, 0.16),
+    (415_688, 0.168), (651_131, 0.176), (float("inf"), 0.18),
+]
+
+
+def icc_geneva(taxable_chf: float, splitting: bool, communal_pct: float = 45.49) -> float:
+    """Geneva cantonal + communal income tax 2026.
+    Base tax B from the tariff; married couples and single parents living with a dependant
+    get full splitting (2 x tax on half the income).
+    Cantonal: B x 1.475 x 0.88 (47.5% centimes, 12% cut) + 1% home-care centime;
+    communal: B x the commune's centimes (City of Geneva 45.49)."""
     if taxable_chf <= 0:
         return 0.0
 
-    coef = 1.9 if married else 1.0
-    per = taxable_chf / coef
+    def base(income: float) -> float:
+        b, prev = 0.0, 0.0
+        for upper, rate in ICC_BRACKETS_2026:
+            if income <= prev:
+                break
+            b += (min(income, upper) - prev) * rate
+            prev = upper
+        return b
 
-    brackets = [
-        (17_493, 0.00),
-        (21_037, 0.08),
-        (23_162, 0.09),
-        (25_287, 0.10),
-        (27_412, 0.11),
-        (31_662, 0.12),
-        (35_912, 0.13),
-        (40_162, 0.14),
-        (44_412, 0.145),
-        (51_500, 0.15),
-        (57_000, 0.155),
-        (71_500, 0.16),
-        (89_500, 0.165),
-        (121_500, 0.17),
-        (161_500, 0.18),
-        (187_500, 0.185),
-        (float("inf"), 0.19),
-    ]
-
-    cantonal = 0.0
-    prev = 0
-    for upper, rate in brackets:
-        if per <= prev:
-            break
-        chunk = min(per, upper) - prev
-        cantonal += chunk * rate
-        prev = upper
-
-    cantonal *= coef
-    icc = cantonal * (1 + centimes_pct / 100)
-    return icc
+    b = 2 * base(taxable_chf / 2) if splitting else base(taxable_chf)
+    return b * (1.475 * 0.88 + 0.01 + communal_pct / 100)
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -223,7 +189,8 @@ def icc_geneva(taxable_chf: float, married: bool, centimes_pct: float = 45.5) ->
 # ════════════════════════════════════════════════════════════════════════════
 
 def calc_france(gross_eur: float, married: bool, child_ages: list[int], age: int) -> dict:
-    """France 2025: ~22.5% social charges + progressive IR with quotient familial."""
+    """France 2026: barème of the 2026 finance law (loi n° 2026-103, applied in 2026),
+    ~22.5% employee social charges, quotient familial with its cap, décote, CAF benefits."""
     gross = gross_eur
     children = len(child_ages)
 
@@ -234,13 +201,17 @@ def calc_france(gross_eur: float, married: bool, child_ages: list[int], age: int
     employer_cost = gross * employer_rate
     total_cost = gross + employer_cost
 
-    non_deductible = gross * 0.9825 * 0.029
+    # Non-deductible CSG 2.4% + CRDS 0.5%, on 98.25% of gross up to 4x PASS (192,240), 100% above
+    csg_base = min(gross, 192_240) * 0.9825 + max(gross - 192_240, 0)
+    non_deductible = csg_base * 0.029
     deductible_charges = social - non_deductible
     net_imposable = gross - deductible_charges
 
-    deduction_10 = min(max(net_imposable * 0.10, 495), 14_171)
+    # 10% professional expenses: min 509, max 14,555 (2026, impots.gouv aide-mémoire)
+    deduction_10 = min(max(net_imposable * 0.10, 509), 14_555)
     revenu_fiscal = max(net_imposable - deduction_10, 0)
 
+    single_parent = (not married) and children >= 1
     parts = 1.0
     if married:
         parts = 2.0
@@ -250,64 +221,75 @@ def calc_france(gross_eur: float, married: bool, child_ages: list[int], age: int
         parts += 0.5
     if children >= 3:
         parts += (children - 2) * 1.0
-    if not married and children >= 1:
+    if single_parent:
         parts += 0.5
 
+    # Barème 2026 finance law (service-public A18045)
     brackets = [
-        (11_294, 0.00),
-        (28_797 - 11_294, 0.11),
-        (82_341 - 28_797, 0.30),
-        (177_106 - 82_341, 0.41),
+        (11_600, 0.00),
+        (29_579 - 11_600, 0.11),
+        (84_577 - 29_579, 0.30),
+        (181_917 - 84_577, 0.41),
         (float("inf"), 0.45),
     ]
 
-    per_part = revenu_fiscal / parts
-    tax_per_part = 0
-    remaining = per_part
-    for width, rate in brackets:
-        taxable_in_bracket = min(remaining, width)
-        tax_per_part += taxable_in_bracket * rate
-        remaining -= taxable_in_bracket
-        if remaining <= 0:
-            break
-    raw_tax = tax_per_part * parts
+    def tax_for(income: float, n_parts: float) -> float:
+        per_part = income / n_parts
+        t, remaining = 0.0, per_part
+        for width, rate in brackets:
+            chunk = min(remaining, width)
+            t += chunk * rate
+            remaining -= chunk
+            if remaining <= 0:
+                break
+        return t * n_parts
 
+    raw_tax = tax_for(revenu_fiscal, parts)
+
+    # Quotient familial cap: 1,807 per extra half-part; a single parent's first child 4,262
     base_parts = 2.0 if married else 1.0
     extra_half_parts = (parts - base_parts) / 0.5
     if extra_half_parts > 0:
-        per_part_no_kids = revenu_fiscal / base_parts
-        tax_no_kids_pp = 0
-        remaining = per_part_no_kids
-        for width, rate in brackets:
-            taxable_in_bracket = min(remaining, width)
-            tax_no_kids_pp += taxable_in_bracket * rate
-            remaining -= taxable_in_bracket
-            if remaining <= 0:
-                break
-        tax_no_kids = tax_no_kids_pp * base_parts
-        max_advantage = extra_half_parts * 1_759
-        actual_advantage = tax_no_kids - raw_tax
-        if actual_advantage > max_advantage:
+        tax_no_kids = tax_for(revenu_fiscal, base_parts)
+        if single_parent:
+            max_advantage = 4_262 + max(extra_half_parts - 2, 0) * 1_807
+        else:
+            max_advantage = extra_half_parts * 1_807
+        if tax_no_kids - raw_tax > max_advantage:
             raw_tax = tax_no_kids - max_advantage
 
-    income_tax = max(raw_tax, 0)
+    # Décote: 897 single / 1,483 couple minus 45.25% of the tax, below 1,982 / 3,277
+    decote = 0.0
+    if married and raw_tax < 3_277:
+        decote = max(1_483 - 0.4525 * raw_tax, 0)
+    elif not married and raw_tax < 1_982:
+        decote = max(897 - 0.4525 * raw_tax, 0)
+    income_tax = max(raw_tax - decote, 0)
 
-    family_allowance = 0
-    if children >= 2:
-        family_allowance = 141 * 12
-        if children >= 3:
-            family_allowance += (children - 2) * 181 * 12
-        kids_over_14 = sum(1 for a in child_ages if a >= 14)
-        family_allowance += kids_over_14 * 70 * 12
+    # Allocations familiales from 1 April 2026 (caf.fr), modulated by income.
+    # Age supplement: children born before 1 March 2012 from 14, later ones from 18,
+    # so in 2026 it applies from age 15 in practice. Paid until 20.
+    af_kids = [a for a in child_ages if a < 20]
+    family_allowance = 0.0
+    if len(af_kids) >= 2:
+        extra = len(af_kids) - 2
+        full_limit = 79_980 + extra * 6_664
+        half_limit = 106_604 + extra * 6_664
+        factor = 1.0 if revenu_fiscal <= full_limit else 0.5 if revenu_fiscal <= half_limit else 0.25
+        monthly = 152.25 + extra * 195.07 + sum(1 for a in af_kids if a >= 15) * 76.13
+        family_allowance = monthly * factor * 12
 
-    ars = 0
-    for ca in child_ages:
-        if 6 <= ca <= 10:
-            ars += 416
-        elif 11 <= ca <= 14:
-            ars += 439
-        elif 15 <= ca <= 18:
-            ars += 454
+    # Allocation de rentrée scolaire 2026, under an income ceiling (28,956 + 6,682 per extra child)
+    ars = 0.0
+    ars_ceiling = 28_956 + max(len(af_kids) - 1, 0) * 6_682
+    if revenu_fiscal <= ars_ceiling:
+        for ca in child_ages:
+            if 6 <= ca <= 10:
+                ars += 426.87
+            elif 11 <= ca <= 14:
+                ars += 450.41
+            elif 15 <= ca <= 18:
+                ars += 466.02
     family_allowance += ars
 
     net = gross - social - income_tax
@@ -333,6 +315,7 @@ def calc_france(gross_eur: float, married: bool, child_ages: list[int], age: int
             "Employee social (22.5%)": f"-€{social:,.0f}",
             "10% professional deduction": f"-€{deduction_10:,.0f}",
             f"Taxable income ({parts:.1f} parts)": f"€{revenu_fiscal:,.0f}",
+            "Décote": f"-€{decote:,.0f}" if decote else "N/A",
             "Income tax": f"-€{income_tax:,.0f}",
             "Alloc. familiales + ARS": f"+€{family_allowance:,.0f}" if family_allowance else "N/A",
             "_div1": "_",
@@ -346,77 +329,91 @@ def calc_france(gross_eur: float, married: bool, child_ages: list[int], age: int
 
 
 def calc_austria(gross_eur: float, married: bool, child_ages: list[int], age: int) -> dict:
-    """Austria 2025: 14-month model, progressive tax, Familienbonus Plus."""
+    """Austria 2026: 14 salaries, SV capped per month and on the 13th/14th separately,
+    progressive tariff, Sonderzahlungen bands, Verkehrs-, Familienbonus and AVAB/AEAB credits."""
     gross = gross_eur
     children = len(child_ages)
+    monthly_gross = gross / 14
 
-    ss_cap = 72_720
-    ss_rate = 0.1812
-    ss_base = min(gross, ss_cap)
-    social = ss_base * ss_rate
+    # Social insurance 2026 (WKO): 18.07% on monthly pay, 17.07% on the 13th/14th,
+    # unemployment share reduced for low pay; cap 6,930 a month and 13,860 for the two extras
+    alv_relief = 0.03 if monthly_gross <= 2_225 else 0.02 if monthly_gross <= 2_427 else 0.01 if monthly_gross <= 2_630 else 0.0
+    reg_rate = 0.1807 - alv_relief
+    sz_rate = 0.1707 - alv_relief
+    reg_base_m = min(monthly_gross, 6_930)
+    sz_base = min(2 * monthly_gross, 13_860)
+    social_reg = reg_base_m * 12 * reg_rate
+    social_sz = sz_base * sz_rate
+    social = social_reg + social_sz
 
-    employer_rate = 0.3028
-    employer_cost = gross * employer_rate
+    # Employer: SI 20.98% (20.48% on extras) under the same caps, plus MV 1.53, DB 3.70,
+    # DZ ~0.36 (Vienna) and Kommunalsteuer 3.00 on all pay
+    employer_cost = reg_base_m * 12 * 0.2098 + sz_base * 0.2048 + gross * 0.0859
+    employer_rate = employer_cost / gross if gross else 0
     total_cost = gross + employer_cost
 
-    monthly_gross = gross / 14
-    regular_annual = monthly_gross * 12
-    bonus_annual = monthly_gross * 2
-
-    regular_taxable = regular_annual - (social * 12 / 14)
-    bonus_taxable = bonus_annual - (social * 2 / 14)
-
+    # Tariff 2026 (BMF): +1.733% indexation
     brackets = [
-        (12_816, 0.00),
-        (20_818 - 12_816, 0.20),
-        (34_513 - 20_818, 0.30),
-        (66_612 - 34_513, 0.40),
-        (99_266 - 66_612, 0.48),
-        (1_000_000 - 99_266, 0.50),
+        (13_539, 0.00),
+        (21_992 - 13_539, 0.20),
+        (36_458 - 21_992, 0.30),
+        (70_365 - 36_458, 0.40),
+        (104_859 - 70_365, 0.48),
+        (1_000_000 - 104_859, 0.50),
         (float("inf"), 0.55),
     ]
-
+    regular_taxable = monthly_gross * 12 - social_reg
     remaining = max(regular_taxable, 0)
-    regular_tax = 0
+    regular_tax = 0.0
     for width, rate in brackets:
         chunk = min(remaining, width)
         regular_tax += chunk * rate
         remaining -= chunk
         if remaining <= 0:
             break
+    verkehr = 496   # Verkehrsabsetzbetrag, every employee (low-income top-up not modelled)
+    regular_tax = max(regular_tax - verkehr, 0)
 
-    bonus_exempt = 620
-    bonus_tax = max(bonus_taxable - bonus_exempt, 0) * 0.06
+    # 13th/14th (§ 67 EStG): no tax if at most 2,615; else 0% on 620, 6% to 25,000,
+    # 27% to 50,000, 35.75% to 83,333 (after their own SV)
+    sz_taxable = 2 * monthly_gross - social_sz
+    bonus_tax = 0.0
+    if 2 * monthly_gross > 2_615:
+        for lo, hi, rate in [(620, 25_000, 0.06), (25_000, 50_000, 0.27), (50_000, 83_333, 0.3575), (83_333, float("inf"), 0.50)]:
+            if sz_taxable > lo:
+                bonus_tax += (min(sz_taxable, hi) - lo) * rate
 
     income_tax = regular_tax + bonus_tax
 
-    family_bonus = 0
-    for ca in child_ages:
-        family_bonus += 2_000 if ca < 18 else 650
-    income_tax = max(income_tax - family_bonus, 0)
+    # Familienbonus Plus 2026: 2,000.16 per child under 18, 700.08 from 18 (Familienbeihilfe kids)
+    fb_kids = [a for a in child_ages if a <= 24]
+    family_bonus = sum(2_000.16 if a < 18 else 700.08 for a in fb_kids)
+    # AVAB (sole earner, partner income under 7,411) or AEAB (single parent): 612 / 828 / +273
+    av_credit = 0.0
+    if fb_kids:
+        av_credit = 612 if len(fb_kids) == 1 else 828 + (len(fb_kids) - 2) * 273
+    tax_before_family = income_tax
+    income_tax = max(income_tax - family_bonus - av_credit, 0)
+    family_tax_saving = tax_before_family - income_tax
 
-    sole_earner_credit = 0
-    if married and children >= 1:
-        sole_earner_credit = 520 + children * 220
-        income_tax = max(income_tax - sole_earner_credit, 0)
-
-    familienbeihilfe = 0
-    for ca in child_ages:
+    # Familienbeihilfe 2026 (frozen at 2025), sibling top-up, Kinderabsetzbetrag 70.90/month
+    familienbeihilfe = 0.0
+    for ca in fb_kids:
         if ca <= 2:
-            familienbeihilfe += 120.60 * 12
+            familienbeihilfe += 138.40 * 12
         elif ca <= 9:
-            familienbeihilfe += 128.20 * 12
+            familienbeihilfe += 148.00 * 12
         elif ca <= 18:
-            familienbeihilfe += 148.90 * 12
+            familienbeihilfe += 171.80 * 12
         else:
-            familienbeihilfe += 174.70 * 12
-    if children >= 2:
-        familienbeihilfe += children * 7.30 * 12
-    if children >= 3:
-        familienbeihilfe += children * 17.40 * 12
+            familienbeihilfe += 200.40 * 12
+    sibling = {2: 8.60, 3: 21.10, 4: 32.10, 5: 38.90, 6: 43.40}.get(len(fb_kids), 63.10 if len(fb_kids) >= 7 else 0.0)
+    familienbeihilfe += len(fb_kids) * sibling * 12
+    kinderabsetzbetrag = len(fb_kids) * 70.90 * 12
+    benefits = familienbeihilfe + kinderabsetzbetrag
 
     net = gross - social - income_tax
-    net_with_benefits = net + familienbeihilfe
+    net_with_benefits = net + benefits
 
     return {
         "country": "Austria",
@@ -428,31 +425,32 @@ def calc_austria(gross_eur: float, married: bool, child_ages: list[int], age: in
         "employer_rate": employer_rate,
         "social_security_eur": social,
         "income_tax_eur": income_tax,
-        "family_credits_eur": familienbeihilfe + family_bonus,
+        "family_credits_eur": benefits + family_tax_saving,
         "net_eur": net,
         "net_with_benefits_eur": net_with_benefits,
         "effective_rate": (social + income_tax) / gross * 100 if gross else 0,
         "monthly_net_eur": net / 12,
         "breakdown": {
             "Gross salary (14 months)": f"€{gross:,.0f}",
-            f"Employee SS ({ss_rate*100:.1f}%, cap €{ss_cap:,})": f"-€{social:,.0f}",
-            "Regular salary tax (progressive)": f"-€{regular_tax:,.0f}",
-            "13th/14th month tax (6% flat)": f"-€{bonus_tax:,.0f}",
-            f"Familienbonus Plus ({children} child.)": f"-€{family_bonus:,.0f}" if family_bonus else "N/A",
+            f"Employee SS ({reg_rate*100:.2f}%, capped)": f"-€{social:,.0f}",
+            "Regular salary tax (after Verkehrsabsetzbetrag)": f"-€{regular_tax:,.0f}",
+            "13th/14th month tax": f"-€{bonus_tax:,.0f}",
+            f"Familienbonus + AVAB/AEAB ({len(fb_kids)} child.)": f"-€{family_tax_saving:,.0f}" if family_tax_saving else "N/A",
             "Income tax (final)": f"-€{income_tax:,.0f}",
-            "Familienbeihilfe (benefit)": f"+€{familienbeihilfe:,.0f}" if familienbeihilfe else "N/A",
+            "Familienbeihilfe + Kinderabsetzbetrag": f"+€{benefits:,.0f}" if benefits else "N/A",
             "_div1": "_",
             "Net salary": f"€{net:,.0f}",
             "Net + benefits": f"€{net_with_benefits:,.0f}",
             "_section_employer": "Employer side",
-            "Employer charges (30.3%)": f"+€{employer_cost:,.0f}",
+            f"Employer charges ({employer_rate*100:.1f}%)": f"+€{employer_cost:,.0f}",
             "Total cost to employer": f"€{total_cost:,.0f}",
         },
     }
 
 
-def calc_hungary(gross_eur: float, married: bool, child_ages: list[int], age: int) -> dict:
-    """Hungary 2025: flat 15% SZJA + 18.5% TB, family tax credit."""
+def calc_hungary(gross_eur: float, married: bool, child_ages: list[int], age: int,
+                 mother: bool = False) -> dict:
+    """Hungary 2026: 15% SZJA + 18.5% TB, doubled family allowance, under-25 and mothers' exemptions."""
     gross_huf = gross_eur * EUR_HUF
     children = len(child_ages)
 
@@ -466,47 +464,47 @@ def calc_hungary(gross_eur: float, married: bool, child_ages: list[int], age: in
 
     szja_rate = 0.15
 
+    # Családi kedvezmény 2026, monthly tax base per child (Szja tv. 29/A): 1 / 2 / 3+ children
     dependents = sum(1 for ca in child_ages if ca < 25)
-    if dependents == 0:
-        monthly_deduction = 0
-    elif dependents == 1:
-        monthly_deduction = 66_670 * dependents
-    elif dependents == 2:
-        monthly_deduction = 133_330 * dependents
+    per_child = {0: 0, 1: 133_340, 2: 266_660}.get(dependents, 440_000)
+    annual_deduction = per_child * dependents * 12
+
+    # Mothers' SZJA exemptions 2026 (NAV): 3+ children; 2 children and turning 40 or later
+    # after 2025 (age 40 or less in 2026); under 30 with a child. TB stays due.
+    mother_exempt = mother and (dependents >= 3 or (dependents == 2 and age <= 40) or (dependents >= 1 and age < 30))
+    under25_saving = 0.0
+    if mother_exempt:
+        szja_due = 0.0
     else:
-        monthly_deduction = 220_000 * dependents
+        taxable = gross_huf
+        if age < 25:
+            exempt_base = min(gross_huf, 8_589_180)   # 2026 cap, follows the average wage
+            under25_saving = exempt_base * szja_rate
+            taxable -= exempt_base
+        szja_due = taxable * szja_rate
 
-    annual_deduction = monthly_deduction * 12
-    szja_before_credit = gross_huf * szja_rate
-    family_szja_saving = min(annual_deduction * szja_rate, szja_before_credit)
+    # The family allowance first reduces SZJA; 15% of what is left comes off TB
+    family_szja_saving = min(annual_deduction * szja_rate, szja_due)
+    remaining_deduction = annual_deduction - family_szja_saving / szja_rate
+    family_tb_saving = min(max(remaining_deduction, 0) * 0.15, social)
 
-    remaining_deduction = annual_deduction - (family_szja_saving / szja_rate)
-    family_tb_saving = 0
-    if remaining_deduction > 0:
-        family_tb_saving = min(remaining_deduction * ss_rate, social)
-
-    income_tax = szja_before_credit - family_szja_saving
+    income_tax = szja_due - family_szja_saving
     social_final = social - family_tb_saving
-
-    under25_saving = 0
-    if age < 25:
-        exempt_limit = 7_900_000
-        exempt_base = min(gross_huf, exempt_limit)
-        under25_saving = exempt_base * szja_rate
-        income_tax = max(income_tax - under25_saving, 0)
 
     total_family_credit = family_szja_saving + family_tb_saving
     net_huf = gross_huf - social_final - income_tax
     net_eur = net_huf / EUR_HUF
 
+    # Családi pótlék 2026 (unchanged); single parents get the higher rates
     eligible_kids = [ca for ca in child_ages if ca < 20]
     n_eligible = len(eligible_kids)
+    single_parent = (not married) and n_eligible > 0
     if n_eligible == 1:
-        potlek_per = 12_200
+        potlek_per = 13_700 if single_parent else 12_200
     elif n_eligible == 2:
-        potlek_per = 13_300
+        potlek_per = 14_800 if single_parent else 13_300
     else:
-        potlek_per = 16_000
+        potlek_per = 17_000 if single_parent else 16_000
     family_allowance_huf = n_eligible * potlek_per * 12
     net_with_benefits_huf = net_huf + family_allowance_huf
 
@@ -528,9 +526,9 @@ def calc_hungary(gross_eur: float, married: bool, child_ages: list[int], age: in
         "breakdown": {
             "Gross salary": f"{gross_huf:,.0f} HUF (€{gross_eur:,.0f})",
             "Employee SS (18.5%)": f"-{social:,.0f} HUF",
-            f"Family tax credit ({dependents} dep.)": f"-{total_family_credit:,.0f} HUF" if total_family_credit else "N/A",
-            "SS after credits": f"-{social_final:,.0f} HUF" if family_tb_saving else f"-{social:,.0f} HUF",
-            "Income tax (15% flat)": f"-{income_tax:,.0f} HUF",
+            f"Family tax allowance ({dependents} dep.)": f"-{total_family_credit:,.0f} HUF" if total_family_credit else "N/A",
+            "SS after allowance": f"-{social_final:,.0f} HUF" if family_tb_saving else f"-{social:,.0f} HUF",
+            "Income tax (15% flat)": f"-{income_tax:,.0f} HUF" if not mother_exempt else "0 (mothers' exemption)",
             "Under-25 exemption": f"-{under25_saving:,.0f} HUF" if under25_saving else "N/A",
             f"Családi pótlék ({n_eligible} elig.)": f"+{family_allowance_huf:,.0f} HUF" if family_allowance_huf else "N/A",
             "_div1": "_",
@@ -544,11 +542,11 @@ def calc_hungary(gross_eur: float, married: bool, child_ages: list[int], age: in
 
 
 def calc_poland(gross_eur: float, married: bool, child_ages: list[int], age: int) -> dict:
-    """Poland 2025: 12%/32% progressive + 13.71% ZUS + 9% health."""
+    """Poland 2026: 12%/32% progressive + 13.71% ZUS (capped at 282,600) + 9% health."""
     gross_pln = gross_eur * EUR_PLN
     children = len(child_ages)
 
-    zus_cap = 234_720
+    zus_cap = 282_600   # 2026: 30 x forecast average wage (zus.pl)
     capped_base = min(gross_pln, zus_cap)
     pension = capped_base * 0.0976
     disability = capped_base * 0.015
@@ -558,45 +556,39 @@ def calc_poland(gross_eur: float, married: bool, child_ages: list[int], age: int
     health_base = gross_pln - social
     health = health_base * 0.09
 
-    employer_rate = 0.2048
-    employer_cost_pln = gross_pln * employer_rate
+    # Employer: pension 9.76% + disability 6.5% under the same cap; accident ~1.67%,
+    # Labour Fund 2.45% and FGSP 0.10% on all pay
+    employer_cost_pln = capped_base * 0.1626 + gross_pln * 0.0422
+    employer_rate = employer_cost_pln / gross_pln if gross_pln else 0
     employer_cost_eur = employer_cost_pln / EUR_PLN
     total_cost_eur = gross_eur + employer_cost_eur
 
     kup = 250 * 12
     taxable = max(gross_pln - social - kup, 0)
 
-    if taxable <= 120_000:
-        raw_tax = taxable * 0.12
-    else:
-        raw_tax = 120_000 * 0.12 + (taxable - 120_000) * 0.32
+    def pit(base: float) -> float:
+        return base * 0.12 if base <= 120_000 else 120_000 * 0.12 + (base - 120_000) * 0.32
 
+    raw_tax = pit(taxable)
     tax_free_credit = 3_600
     income_tax = max(raw_tax - tax_free_credit, 0)
 
     under26_saving = 0
     if age < 26:
-        exempt_limit = 85_528
-        exempt_taxable = min(taxable, exempt_limit)
-        if exempt_taxable <= 120_000:
-            exempt_tax = exempt_taxable * 0.12
-        else:
-            exempt_tax = 120_000 * 0.12 + (exempt_taxable - 120_000) * 0.32
-        under26_saving = min(exempt_tax, income_tax)
+        exempt_taxable = min(taxable, 85_528)
+        under26_saving = min(pit(exempt_taxable), income_tax)
         income_tax = max(income_tax - under26_saving, 0)
 
-    eligible_kids = sorted([ca for ca in child_ages if ca < 25], reverse=False)
-    child_credit = 0
-    for idx, ca in enumerate(eligible_kids):
-        if idx == 0:
-            child_credit += 1_112.04
-        elif idx == 1:
-            child_credit += 1_112.04
-        elif idx == 2:
-            child_credit += 2_000.04
-        else:
-            child_credit += 2_700
-    income_tax = max(income_tax - child_credit, 0)
+    # Child relief: 1,112.04 each for the first two, 2,000.04 third, 2,700 fourth and later.
+    # With a single child only below 112,000 of income (married or single parent).
+    eligible_kids = [ca for ca in child_ages if ca < 25]
+    child_credit = 0.0
+    if not (len(eligible_kids) == 1 and taxable > 112_000):
+        for idx in range(len(eligible_kids)):
+            child_credit += 1_112.04 if idx < 2 else 2_000.04 if idx == 2 else 2_700
+    # Relief above the tax is refunded, up to the social and health contributions paid
+    refund = min(max(child_credit - income_tax, 0), social + health)
+    income_tax = max(income_tax - child_credit, 0) - refund
 
     kids_under_18 = sum(1 for ca in child_ages if ca < 18)
     family_800 = kids_under_18 * 800 * 12
@@ -622,18 +614,18 @@ def calc_poland(gross_eur: float, married: bool, child_ages: list[int], age: int
         "monthly_net_eur": net_eur / 12,
         "breakdown": {
             "Gross salary": f"{gross_pln:,.0f} PLN (€{gross_eur:,.0f})",
-            "ZUS pension+disab. (capped)": f"-{pension + disability:,.0f} PLN",
+            "ZUS pension+disab. (capped at 282,600)": f"-{pension + disability:,.0f} PLN",
             "ZUS sickness (2.45%)": f"-{sickness:,.0f} PLN",
             "Health insurance (9%)": f"-{health:,.0f} PLN",
-            "Income tax (12%/32% after credits)": f"-{income_tax:,.0f} PLN",
-            f"Child credit ({len(eligible_kids)} elig.)": f"-{child_credit:,.0f} PLN" if child_credit else "N/A",
+            "Income tax (12%/32% after credits)": f"-{income_tax:,.0f} PLN" if income_tax >= 0 else f"+{-income_tax:,.0f} PLN refund",
+            f"Child relief ({len(eligible_kids)} elig.)": f"-{child_credit:,.0f} PLN" if child_credit else "N/A",
             "Under-26 exemption": f"-{under26_saving:,.0f} PLN" if under26_saving else "N/A",
             f"800+ ({kids_under_18} child. <18)": f"+{family_800:,.0f} PLN" if family_800 else "N/A",
             "_div1": "_",
             "Net salary": f"{net_pln:,.0f} PLN (€{net_eur:,.0f})",
             "Net + benefits": f"{net_with_benefits_pln:,.0f} PLN (€{net_with_benefits_pln/EUR_PLN:,.0f})",
             "_section_employer": "Employer side",
-            "Employer ZUS (20.5%)": f"+{employer_cost_pln:,.0f} PLN",
+            f"Employer ZUS ({employer_rate*100:.1f}%)": f"+{employer_cost_pln:,.0f} PLN",
             "Total cost to employer": f"{gross_pln + employer_cost_pln:,.0f} PLN (€{total_cost_eur:,.0f})",
         },
     }
@@ -660,9 +652,9 @@ def lamal_household_chf(married: bool, child_ages: list[int],
 
 
 def calc_geneva_resident(gross_eur: float, married: bool, child_ages: list[int],
-                         age: int, centimes_pct: float = 45.5,
+                         age: int, centimes_pct: float = 45.49,
                          lamal_adult_chf: float = 5_500.0) -> dict:
-    """Geneva resident 2025: ordinary taxation (filed declaration), Geneva-Ville centimes."""
+    """Geneva resident 2026: ordinary taxation (filed declaration), City of Geneva centimes."""
     children = len(child_ages)
     gross_chf = gross_eur * EUR_CHF
 
@@ -672,26 +664,23 @@ def calc_geneva_resident(gross_eur: float, married: bool, child_ages: list[int],
 
     lamal_chf, lamal_parts = lamal_household_chf(married, child_ages, lamal_adult_chf)
 
-    forfait_pro = min(gross_chf * 0.03, 4_000)
-    transport_deduc = 700
-    repas_deduc = 1_600
-    # LAMal premiums are deductible on ICC up to a cap (~5,224 CHF single,
-    # ~10,448 married, +1,408 per child in 2024). Apply that as a deduction.
-    lamal_cap = 5_224 + (5_224 if married else 0) + 1_408 * children
-    lamal_deductible = min(lamal_chf, lamal_cap)
+    # Geneva (ICC): flat professional expenses 3%, min 641, max 1,817 (covers commute and
+    # meals); actual health premiums (caps are about twice the federal average); no personal
+    # deduction (the 0% band is the allowance); 13,698 per child.
+    icc_pro = min(max(gross_chf * 0.03, 641), 1_817)
+    n_adult_prem = 1 + (1 if married else 0)
+    lamal_cap_icc = n_adult_prem * 17_122 + sum(3_965 if a <= 18 else 12_842 for a in child_ages if a <= 25)
+    lamal_deductible = min(lamal_chf, lamal_cap_icc)
+    icc_taxable = max(gross_chf - social_chf - icc_pro - lamal_deductible - children * 13_698, 0)
+    icc_tax = icc_geneva(icc_taxable, married or children > 0, centimes_pct)
 
-    icc_perso = 22_000 if married else 11_000
-    icc_child = children * 13_000
-    icc_taxable = max(
-        gross_chf - social_chf - forfait_pro - transport_deduc - repas_deduc
-        - lamal_deductible - icc_perso - icc_child, 0
-    )
-    icc_tax = icc_geneva(icc_taxable, married, centimes_pct)
-    icc_tax = max(icc_tax - children * 290 * (1 + centimes_pct / 100), 0)
-
+    # Federal (IFD) 2026: professional 3% (2,000 to 4,000), commute ~700, meals 1,600 (half
+    # rate), flat insurance deduction 1,800 / 3,700 + 700 per child, 6,800 per child, 2,800 married
+    ifd_pro = min(max(gross_chf * 0.03, 2_000), 4_000)
+    ifd_insurance = min(lamal_chf, (3_700 if married else 1_800) + 700 * children)
     ifd_taxable = max(
-        gross_chf - social_chf - forfait_pro - transport_deduc - repas_deduc
-        - lamal_deductible - children * 6_700 - (2_700 if married else 0), 0
+        gross_chf - social_chf - ifd_pro - 700 - 1_600 - ifd_insurance
+        - children * 6_800 - (2_800 if married else 0), 0
     )
     ifd_tax = ifd_federal(ifd_taxable, married, children)
 
@@ -701,7 +690,7 @@ def calc_geneva_resident(gross_eur: float, married: bool, child_ages: list[int],
     eligible = [ca for ca in child_ages if ca <= 25]
     for rank, ca in enumerate(eligible, start=1):
         if ca <= 15:
-            af_chf += (415 if rank >= 3 else 311) * 12
+            af_chf += (411 if rank >= 3 else 311) * 12
         else:
             af_chf += (515 if rank >= 3 else 415) * 12
 
@@ -731,9 +720,9 @@ def calc_geneva_resident(gross_eur: float, married: bool, child_ages: list[int],
             "Gross salary": f"CHF {gross_chf:,.0f} (€{gross_eur:,.0f})",
             "Swiss social (employee)": f"-CHF {social_chf:,.0f}",
             "  AVS/AI/APG 5.30%": f"-CHF {social_parts['AVS/AI/APG (5.30%)']:,.0f}",
-            "  AC + AANP + AMat": f"-CHF {social_parts['AC (1.1% + 0.5% solidarity)'] + social_parts['AANP non-occupational accident (1.20%)'] + social_parts['AMat Geneva (0.043%)']:,.0f}",
+            "  AC + AANP + AMat": f"-CHF {social_parts['AC (1.1% to 148,200)'] + social_parts['AANP non-occupational accident (1.20%)'] + social_parts['AMat Geneva (0.029%)']:,.0f}",
             f"  LPP age {age} (employee half)": f"-CHF {[v for k, v in social_parts.items() if k.startswith('LPP')][0]:,.0f}",
-            f"ICC Geneva (canton + {centimes_pct:.1f}% centimes)": f"-CHF {icc_tax:,.0f}",
+            f"ICC Geneva (canton + commune {centimes_pct:.2f}%)": f"-CHF {icc_tax:,.0f}",
             "IFD federal": f"-CHF {ifd_tax:,.0f}",
             f"LAMal household ({lamal_parts['adults'][0]}A+{lamal_parts['children'][0]}C+{lamal_parts['young_adults'][0]}YA)": f"-CHF {lamal_chf:,.0f}",
             f"Allocations familiales ({len(eligible)} elig.)": f"+CHF {af_chf:,.0f}" if af_chf else "N/A",
@@ -748,8 +737,8 @@ def calc_geneva_resident(gross_eur: float, married: bool, child_ages: list[int],
 
 
 def calc_frontalier(gross_eur: float, married: bool, child_ages: list[int],
-                    age: int, centimes_pct: float = 45.5) -> dict:
-    """Frontalier: lives in France, works in Geneva. Tax at source GE, French CMU."""
+                    age: int, centimes_pct: float = 45.49) -> dict:
+    """Frontalier 2026: lives in France, works in Geneva. Geneva tax (quasi-resident), French health contribution."""
     children = len(child_ages)
     gross_chf = gross_eur * EUR_CHF
 
@@ -760,38 +749,34 @@ def calc_frontalier(gross_eur: float, married: bool, child_ages: list[int],
     # Geneva tax: model as ordinary taxation (impôt à la source converges
     # for income > 120k via TOU; for lower incomes the at-source tariff is
     # in the same ballpark, ~5-10% margin).
-    forfait_pro = min(gross_chf * 0.03, 4_000)
-    transport_deduc = 700
-    repas_deduc = 1_600
+    # French health contribution of frontaliers (CMU/PUMa): 8% of income above 25% of the
+    # PASS (48,060 in 2026, so 12,015). The real base is the income of two years earlier.
+    income_eur_for_french = (gross_chf - social_chf) / EUR_CHF
+    cmu_threshold = 12_015
+    cmu_eur = max(income_eur_for_french - cmu_threshold, 0) * 0.08
+    cmu_chf = cmu_eur * EUR_CHF
 
-    icc_perso = 22_000 if married else 11_000
-    icc_child = children * 13_000
-    icc_taxable = max(
-        gross_chf - social_chf - forfait_pro - transport_deduc - repas_deduc
-        - icc_perso - icc_child, 0
-    )
-    icc_tax = icc_geneva(icc_taxable, married, centimes_pct)
-    icc_tax = max(icc_tax - children * 290 * (1 + centimes_pct / 100), 0)
-
+    # Geneva tax: modelled as ordinary taxation, which a quasi-resident can ask for every year
+    # (TOU). The 2026 at-source A0 rates are close: 13.3% at 100k, 17.9% at 150k, 21.3% at 200k.
+    icc_pro = min(max(gross_chf * 0.03, 641), 1_817)
+    icc_taxable = max(gross_chf - social_chf - icc_pro - cmu_chf - children * 13_698, 0)
+    icc_tax = icc_geneva(icc_taxable, married or children > 0, centimes_pct)
+    ifd_pro = min(max(gross_chf * 0.03, 2_000), 4_000)
+    ifd_insurance = min(cmu_chf, (3_700 if married else 1_800) + 700 * children)
     ifd_taxable = max(
-        gross_chf - social_chf - forfait_pro - transport_deduc - repas_deduc
-        - children * 6_700 - (2_700 if married else 0), 0
+        gross_chf - social_chf - ifd_pro - 700 - 1_600 - ifd_insurance
+        - children * 6_800 - (2_800 if married else 0), 0
     )
     ifd_tax = ifd_federal(ifd_taxable, married, children)
     swiss_tax_chf = icc_tax + ifd_tax
-
-    # French CMU frontalier: 8% above PASS abatement (~9,654 EUR for 2025).
-    income_eur_for_french = (gross_chf - social_chf) / EUR_CHF
-    cmu_threshold = 9_654
-    cmu_eur = max(income_eur_for_french - cmu_threshold, 0) * 0.08
-    cmu_chf = cmu_eur * EUR_CHF
+    swiss_tax_chf = icc_tax + ifd_tax
 
     # Family allowances: paid by Geneva employer in CHF (frontaliers entitled).
     af_chf = 0.0
     eligible = [ca for ca in child_ages if ca <= 25]
     for rank, ca in enumerate(eligible, start=1):
         if ca <= 15:
-            af_chf += (415 if rank >= 3 else 311) * 12
+            af_chf += (411 if rank >= 3 else 311) * 12
         else:
             af_chf += (515 if rank >= 3 else 415) * 12
 
@@ -821,10 +806,10 @@ def calc_frontalier(gross_eur: float, married: bool, child_ages: list[int],
             "Gross salary": f"CHF {gross_chf:,.0f} (€{gross_eur:,.0f})",
             "Swiss social (employee)": f"-CHF {social_chf:,.0f}",
             "  AVS/AI/APG 5.30%": f"-CHF {social_parts['AVS/AI/APG (5.30%)']:,.0f}",
-            "  AC + AANP + AMat": f"-CHF {social_parts['AC (1.1% + 0.5% solidarity)'] + social_parts['AANP non-occupational accident (1.20%)'] + social_parts['AMat Geneva (0.043%)']:,.0f}",
+            "  AC + AANP + AMat": f"-CHF {social_parts['AC (1.1% to 148,200)'] + social_parts['AANP non-occupational accident (1.20%)'] + social_parts['AMat Geneva (0.029%)']:,.0f}",
             f"  LPP age {age} (employee half)": f"-CHF {[v for k, v in social_parts.items() if k.startswith('LPP')][0]:,.0f}",
-            f"Impôt à la source GE (ICC + IFD approx)": f"-CHF {swiss_tax_chf:,.0f}",
-            "French CMU frontalier (8%)": f"-CHF {cmu_chf:,.0f}",
+            "Geneva tax (ICC + IFD, quasi-resident)": f"-CHF {swiss_tax_chf:,.0f}",
+            "French health contribution (8%)": f"-CHF {cmu_chf:,.0f}",
             "French income tax on Swiss salary": "0 (treaty exemption)",
             f"Allocations familiales GE ({len(eligible)} elig.)": f"+CHF {af_chf:,.0f}" if af_chf else "N/A",
             "_div1": "_",
@@ -923,7 +908,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 st.title("\U0001F4B0 Salary Tax Comparator v2")
-st.caption("AT, HU, PL, FR + Geneva resident + Frontalier (FR/GE). 2025 tax rules. Total employer cost shown for each.")
+st.caption("AT, HU, PL, FR + Geneva resident + Frontalier (FR/GE). 2026 tax rules. Total employer cost shown for each.")
 
 # ── Sidebar ──
 with st.sidebar:
@@ -953,17 +938,23 @@ with st.sidebar:
                 child_ages.append(ca)
 
     age = st.slider("Your age", 18, 65, 40)
+    mother = st.toggle(
+        "I am the mother (Hungary)", value=False,
+        help="Hungary 2026: mothers pay no personal income tax on wages with 3+ children, "
+             "with 2 children if aged 40 or less, or under 30 with a child. Social contribution stays due.",
+    )
 
     st.divider()
     st.subheader("\U0001F1E8\U0001F1ED Geneva options")
     centimes_pct = st.number_input(
-        "Centimes additionnels (%)", value=45.5, step=0.5,
-        help="Geneva-Ville: 45.5. Vandoeuvres: 31. Cologny: 27. Etc.",
+        "Communal centimes additionnels", value=45.49, step=0.5,
+        help="City of Geneva: 45.49. Other communes range from about 25 to 51. "
+             "The cantonal part (47.5 centimes, 12% cut, +1 for home care) is applied automatically.",
     )
     lamal_adult = st.number_input(
         "LAMal premium per adult (CHF/yr)", min_value=3_000, max_value=10_000,
         value=5_500, step=100,
-        help="Mandatory Swiss health insurance for the resident. Geneva 2025: ~3,500 (HMO cheapest) to ~7,000 (standard 300 CHF deductible). Children pay ~28%, young adults 19-25 ~82% of adult premium.",
+        help="Mandatory Swiss health insurance for the resident. Geneva: roughly 3,500 (HMO, cheapest) to 7,000 (standard 300 CHF deductible) a year. Children pay ~28%, young adults 19-25 ~82% of the adult premium.",
     )
 
     st.divider()
@@ -1011,7 +1002,7 @@ this.EUR_CHF = eur_chf
 results = [
     calc_france(gross, married, child_ages, age),
     calc_austria(gross, married, child_ages, age),
-    calc_hungary(gross, married, child_ages, age),
+    calc_hungary(gross, married, child_ages, age, mother),
     calc_poland(gross, married, child_ages, age),
     calc_geneva_resident(gross, married, child_ages, age, centimes_pct, float(lamal_adult)),
     calc_frontalier(gross, married, child_ages, age, centimes_pct),
@@ -1300,27 +1291,48 @@ with st.expander("⚠️ Important caveats and modeling assumptions"):
 **General**
 
 - All numbers are simplified. Real tax situations include local taxes, employer benefits, optional pension contributions (Säule 3a, PER, IKE/IKZE, etc.), deductions for transport/meals/childcare not modeled here, and edge cases.
-- Exchange rates are user-adjustable in the sidebar. Actual 2025 EUR/CHF varies around 0.93 to 0.96.
-- Children's ages affect: AT Familienbonus (drops at 18), AT Familienbeihilfe brackets, FR ARS school allowance (6 to 18) and supplément 14+, HU családi pótlék (under 20), PL 800+ (under 18), PL/HU dependents (under 25), CH allocations familiales (15+ rate change, up to 25 if studying).
+- Exchange rates are live (yfinance) and can be overridden in the sidebar.
+- Children's ages affect: AT Familienbonus (drops at 18) and Familienbeihilfe (to 24), FR family allowances (to 20, age supplement from 15 in 2026) and ARS (6 to 18), HU családi pótlék (under 20), PL 800+ (under 18), PL/HU dependents (under 25), CH allowances (training rate from 16, up to 25).
+- Sources for every 2026 figure are listed in the README.
+
+**France**
+
+- Income tax uses the barème of the 2026 finance law (the one applied during 2026, on 2025 income), with the décote and the family-quotient cap. Salaries earned in 2026 will be taxed under the 2027 finance law, not adopted yet (draft: +2.1% indexation).
+- Family allowances are means-tested: full, half or quarter rate depending on income. The model uses the current year's taxable income instead of the one from two years earlier.
+- Social charges are a 22.5% average; employer charges a 43% average, before the general reduction that lowers them sharply below about 3x the minimum wage.
+
+**Austria**
+
+- 14 salaries; social insurance capped per month (6,930) and on the 13th/14th together (13,860). The low-income Verkehrsabsetzbetrag top-up and the negative-tax refund are not modelled.
+- AVAB/AEAB assumes a sole earner (partner income under 7,411) or a single parent.
+
+**Hungary**
+
+- The family tax allowance first cuts the 15% income tax; 15% of what is left comes off the 18.5% social contribution.
+- The mothers' exemption applies to wages only, not the social contribution. The first-marriage allowance (24 months) is not modelled.
+
+**Poland**
+
+- Contract of employment (umowa o pracę), standard costs 250 PLN a month, PPK not included.
+- Unused child relief is refunded up to the social and health contributions paid.
 
 **Geneva resident**
 
 - Models ordinary taxation (filed declaration, B/C permit or Swiss). At-source taxation for low-income foreign workers gives slightly different results.
-- ICC uses Geneva-Ville centimes additionnels (45.5%) by default. Other communes range from ~27 (Cologny) to ~51. Adjustable in sidebar.
+- ICC = base tax × (1.475 × 0.88 + 0.01) cantonal + base tax × communal centimes (City of Geneva 45.49, adjustable). Married couples and single parents get full splitting.
 - LPP (2nd pillar): legal minimum BVG by age band (7/10/15/18%), 50/50 split with employer. Many real plans are more generous (employee pays less, employer more).
 - AANP rate (1.20%) varies by employer, typical range 0.5-2.5%.
-- Personal allowance 11,000 CHF single / 22,000 CHF married, child allowance 13,000 CHF (ICC), 6,700 CHF (IFD).
-- Married couples use Geneva splitting coefficient 1.9 (simplified).
-- **LAMal mandatory health insurance** for the whole household. Default: 5,500 CHF/yr per adult (Geneva, family-doctor model, standard 300 CHF deductible). Children pay ~28%, young adults 19-25 pay ~82%. Adjustable in sidebar. Premiums are partially deductible on tax (cap ~5,224 CHF single, ~10,448 married, +1,408 per child). Real Geneva 2025 premiums range from ~3,500 (HMO/telemedicine cheapest) to ~7,000 (standard model). Range can swing net by 3-7k CHF/yr.
+- Geneva has no personal deduction (the 0% band up to 18,700 is the allowance); 13,698 CHF per child. Federal: 6,800 per child, 2,800 for married couples, 263 CHF rebate per child.
+- **LAMal mandatory health insurance** for the whole household. Default: 5,500 CHF/yr per adult (Geneva, family-doctor model, standard 300 CHF deductible). Children pay ~28%, young adults 19-25 pay ~82%. Adjustable in sidebar. Premiums are deductible in full in Geneva (caps are about twice the average premium) and through a flat 1,800 / 3,700 CHF (+700 per child) federally. Premiums range from ~3,500 (HMO/telemedicine) to ~7,000 (standard model), which can swing net pay by 3-7k CHF a year.
 - Optional 3a pillar deductions (~7,056 CHF/year) NOT included. They would reduce tax by 1,500-2,500 CHF for typical incomes.
 
 **Frontalier (lives in France, works in Geneva)**
 
 - Geneva is the special canton: tax stays in Switzerland (impôt à la source). Geneva pays France a 3.5% retrocession on frontalier wages.
 - Swiss salary is **exempt** from French income tax under the FR/CH treaty for Geneva. Only declared in France for the "taux effectif" (impacts other French income, not modeled here).
-- Health insurance: the model assumes the French CMU frontalier (8% above the PASS abatement of ~9,654 EUR). The alternative is Swiss LAMal (~3,500 to 7,000 CHF/year per adult, plus deductible). The choice is made once via the "droit d'option".
+- Health insurance: the model assumes the French scheme (8% of income above 25% of the PASS, 12,015 EUR in 2026; the real base is income from two years earlier). The alternative is Swiss LAMal (~3,500 to 7,000 CHF a year per adult). The choice is made once via the "droit d'option".
 - Family allowances paid by the Geneva employer in CHF, like for Geneva residents.
-- Income tax modeled as Geneva ordinary taxation (close to TOU). The actual at-source tariff diverges slightly for low/medium incomes but converges above ~120k CHF.
+- Income tax modelled as Geneva ordinary taxation, which a quasi-resident can ask for each year (TOU, at least 90% of household income taxed in Switzerland). For a single person the 2026 at-source A0 rate is about 1.3 points lower (13.3% at 100k, 17.9% at 150k), so the model is slightly conservative.
 - No CSG/CRDS on Swiss salary (treaty exemption).
 - No French taxe d'habitation, foncière, etc. modeled (apply on French residence regardless).
 
@@ -1328,8 +1340,8 @@ with st.expander("⚠️ Important caveats and modeling assumptions"):
 
 - Geneva resident and frontalier have **identical employer cost**: the employer doesn't see where the employee lives. The 3.5% retrocession from Geneva to France is paid by the canton, not the employer.
 - France: ~43% on gross (health, pension, unemployment, family fund, formation, transport, AT/MP).
-- Austria: ~30% (pension, health, unemployment, FLAF, Kommunalsteuer, IESG, chamber).
-- Poland: ~20.5% (employer ZUS, labor fund, FGSP).
+- Austria: ~29.6% below the contribution cap (social insurance 20.98%, MV, DB, DZ, Kommunalsteuer), lower above it.
+- Poland: ~20.5% below the 282,600 PLN cap, about 4.2% above it (accident, Labour Fund, FGSP).
 - Hungary: ~13% (szociális hozzájárulási adó).
 - Switzerland (Geneva): ~17 to 22% depending on age (LPP scales steeply 25 -> 65).
 
@@ -1337,4 +1349,4 @@ with st.expander("⚠️ Important caveats and modeling assumptions"):
 """)
 
 st.markdown("---")
-st.caption("Built for personal scenario planning. Tax rules approximate 2025 legislation. Not financial advice.")
+st.caption("Built for personal scenario planning. Tax rules approximate 2026 legislation. Not financial advice.")
